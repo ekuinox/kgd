@@ -39,14 +39,17 @@ impl DiscordController {
         ctx: &SerenityContext,
         command: &CommandInteraction,
     ) -> Result<()> {
+        // 作成は Notion とスレッド作成で 3 秒を超えることがあり、
+        // 他の作成を待つロックも挟むため、先に defer して応答期限を伸ばす
+        command.defer(&ctx.http).await?;
+
         let outcome = self.lifecycle.create_or_reopen().await?;
 
-        let response = CreateInteractionResponseMessage::new()
-            .content(present_diary_create_outcome(&outcome))
-            .ephemeral(false);
-
         command
-            .create_response(&ctx.http, CreateInteractionResponse::Message(response))
+            .edit_response(
+                &ctx.http,
+                EditInteractionResponse::new().content(present_diary_create_outcome(&outcome)),
+            )
             .await?;
 
         Ok(())

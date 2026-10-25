@@ -49,6 +49,8 @@ pub enum CloseAndNewPrecheck {
         /// 最新の日報スレッド ID
         thread_id: u64,
     },
+    /// 別の押下やコマンドが作成中である
+    CreationInProgress,
     /// 新規作成へ進める
     ReadyToCreate,
 }

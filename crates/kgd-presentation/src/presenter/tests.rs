@@ -131,7 +131,7 @@ fn present_close_and_new_outcome_guides_to_existing_thread() {
     );
 }
 
-/// CloseAndNewPrecheck の各バリアントを渡すと、AlreadyLatest と LatestExists は
+/// CloseAndNewPrecheck の各バリアントを渡すと、AlreadyLatest・LatestExists・CreationInProgress は
 /// 案内メッセージを Some で返し、ReadyToCreate はメッセージなし (None) になることを確認する。
 #[test]
 fn present_close_and_new_precheck_formats_messages() {
@@ -142,6 +142,12 @@ fn present_close_and_new_precheck_formats_messages() {
     assert_eq!(
         present_close_and_new_precheck(&CloseAndNewPrecheck::LatestExists { thread_id: 5 }),
         Some("今日の最新の日報はこちらです: <#5>".to_string())
+    );
+    assert_eq!(
+        present_close_and_new_precheck(&CloseAndNewPrecheck::CreationInProgress),
+        Some(
+            "日報スレッドを作成しています。少し待ってから最新の日報を確認してください".to_string()
+        )
     );
     assert_eq!(
         present_close_and_new_precheck(&CloseAndNewPrecheck::ReadyToCreate),

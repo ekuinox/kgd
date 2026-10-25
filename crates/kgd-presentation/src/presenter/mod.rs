@@ -190,6 +190,9 @@ pub fn present_close_and_new_precheck(precheck: &CloseAndNewPrecheck) -> Option<
         CloseAndNewPrecheck::LatestExists { thread_id } => {
             Some(format!("今日の最新の日報はこちらです: <#{}>", thread_id))
         }
+        CloseAndNewPrecheck::CreationInProgress => Some(
+            "日報スレッドを作成しています。少し待ってから最新の日報を確認してください".to_string(),
+        ),
         CloseAndNewPrecheck::ReadyToCreate => None,
     }
 }

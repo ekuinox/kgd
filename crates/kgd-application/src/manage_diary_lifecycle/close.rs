@@ -35,6 +35,12 @@ impl ManageDiaryLifecycleUseCase {
             });
         }
 
+        // 作成中なら待たずにここで返す。待っている間に押された元のスレッドが
+        // クローズされると、応答を差し替えられなくなるため（ADR-0012 の locked スレッド）
+        if self.creation_lock.try_lock().is_err() {
+            return Ok(CloseAndNewPrecheck::CreationInProgress);
+        }
+
         Ok(CloseAndNewPrecheck::ReadyToCreate)
     }
 

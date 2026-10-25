@@ -8,7 +8,7 @@ use serenity::{
     },
     client::Context as SerenityContext,
 };
-use tracing::error;
+use tracing::{error, warn};
 
 use kgd_application::CloseAndNewPrecheck;
 use kgd_domain::DIARY_CLOSE_AND_NEW_BUTTON_ID;
@@ -77,9 +77,14 @@ impl DiscordController {
         };
 
         if let Some(content) = replacement {
-            component
+            // 押されたスレッドがこの間にクローズされていると差し替えは拒否される。
+            // 応答済みで呼び出し元のエラー通知も届かないため、警告に留める
+            if let Err(error) = component
                 .edit_response(&ctx.http, EditInteractionResponse::new().content(content))
-                .await?;
+                .await
+            {
+                warn!(error = %error, channel_id, "Failed to replace close-and-new response");
+            }
         }
 
         Ok(())

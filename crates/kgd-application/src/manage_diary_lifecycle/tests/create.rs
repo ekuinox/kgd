@@ -256,3 +256,66 @@ async fn create_makes_new_page_when_not_found() {
         }
     );
 }
+
+/// /diary new が並行に走っても、作成されるスレッドと日報エントリは一つだけで、
+/// もう一方は既存スレッドの再開になることを確認する。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_or_reopen_serializes_concurrent_calls() {
+    // 1 件目が insert するまでは get_by_date が None を返す状況を再現する
+    let stored: Arc<std::sync::Mutex<Option<DiaryEntry>>> = Arc::new(std::sync::Mutex::new(None));
+
+    let mut repo = MockDiaryRepository::new();
+    let stored_for_get = Arc::clone(&stored);
+    repo.expect_get_by_date()
+        .returning(move |_| Ok(stored_for_get.lock().unwrap().clone()));
+    let stored_for_insert = Arc::clone(&stored);
+    repo.expect_insert().times(1).returning(move |entry| {
+        *stored_for_insert.lock().unwrap() = Some(entry.clone());
+        Ok(())
+    });
+
+    let mut notion = MockNotionApi::new();
+    notion
+        .expect_find_diary_page_by_title()
+        .times(1)
+        .returning(|_| Ok(Some(("p".to_string(), "u".to_string()))));
+
+    let mut gateway = MockDiscordGateway::new();
+    // スレッド作成に時間がかかる間に 2 件目が追い付く状況を再現する
+    gateway
+        .expect_create_diary_forum_post()
+        .times(1)
+        .returning(|_, _, _| {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            Ok(400)
+        });
+    gateway
+        .expect_has_close_and_new_button()
+        .returning(|_, _| Ok(true));
+    // 2 件目は作成済みのスレッドを再開する
+    gateway
+        .expect_reopen_thread()
+        .times(1)
+        .returning(|_| Ok(true));
+    let clock = fixed_clock(utc(2025, 1, 2, 9, 0));
+
+    let l = Arc::new(lifecycle(repo, notion, gateway, clock));
+
+    let first = tokio::spawn({
+        let l = Arc::clone(&l);
+        async move { l.create_or_reopen().await.unwrap() }
+    });
+    let second = tokio::spawn({
+        let l = Arc::clone(&l);
+        async move { l.create_or_reopen().await.unwrap() }
+    });
+
+    let outcomes = [first.await.unwrap(), second.await.unwrap()];
+
+    assert!(
+        outcomes
+            .iter()
+            .any(|outcome| matches!(outcome, DiaryCreateOutcome::Created { thread_id: 400, .. }))
+    );
+    assert!(outcomes.contains(&DiaryCreateOutcome::Reopened { thread_id: 400 }));
+}

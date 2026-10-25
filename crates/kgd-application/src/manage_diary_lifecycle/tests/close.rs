@@ -427,3 +427,66 @@ async fn close_and_create_new_serializes_concurrent_presses() {
     assert!(outcomes.contains(&CloseAndNewOutcome::Created { thread_id: 400 }));
     assert!(outcomes.contains(&CloseAndNewOutcome::AlreadyExists { thread_id: 400 }));
 }
+
+/// 別の押下が作成中のあいだの precheck は、ロックを待たずに
+/// CreationInProgress を返すことを確認する。
+///
+/// 待っている間に押された元のスレッドがクローズされると応答を差し替えられなくなるため、
+/// 作成中は待たずに返すことが要件。
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn precheck_reports_creation_in_progress() {
+    let creating = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+    let mut repo = MockDiaryRepository::new();
+    repo.expect_get_by_thread()
+        .returning(|id| Ok(Some(entry(id, utc(2025, 1, 1, 0, 0)))));
+    repo.expect_get_by_date().returning(|_| Ok(None));
+    repo.expect_insert().returning(|_| Ok(()));
+    let mut notion = MockNotionApi::new();
+    notion
+        .expect_find_diary_page_by_title()
+        .returning(|_| Ok(Some(("p".to_string(), "u".to_string()))));
+    let mut gateway = MockDiscordGateway::new();
+    let creating_for_gateway = Arc::clone(&creating);
+    gateway
+        .expect_create_diary_forum_post()
+        .returning(move |_, _, _| {
+            creating_for_gateway.store(true, std::sync::atomic::Ordering::SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            Ok(400)
+        });
+    gateway
+        .expect_has_close_and_new_button()
+        .returning(|_, _| Ok(true));
+    gateway.expect_send_text().returning(|_, _| Ok(901));
+    gateway.expect_close_thread().returning(|_| Ok(()));
+    let clock = fixed_clock(utc(2025, 1, 2, 9, 0));
+
+    let l = Arc::new(lifecycle(repo, notion, gateway, clock));
+
+    let creating_task = tokio::spawn({
+        let l = Arc::clone(&l);
+        async move { l.close_and_create_new(100).await.unwrap() }
+    });
+
+    // 作成中（ロック保持中）になるまで待つ
+    while !creating.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+
+    assert_eq!(
+        l.close_and_new_precheck(200).await.unwrap(),
+        CloseAndNewPrecheck::CreationInProgress
+    );
+
+    assert_eq!(
+        creating_task.await.unwrap(),
+        CloseAndNewOutcome::Created { thread_id: 400 }
+    );
+
+    // 作成が終われば ReadyToCreate の判定に戻る（ロックは解放済み）
+    assert_eq!(
+        l.close_and_new_precheck(200).await.unwrap(),
+        CloseAndNewPrecheck::ReadyToCreate
+    );
+}
