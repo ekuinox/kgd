@@ -8,12 +8,14 @@ use serenity::{
     },
     client::Context as SerenityContext,
 };
-use tracing::error;
+use tracing::{error, warn};
 
 use kgd_application::CloseAndNewPrecheck;
 use kgd_domain::DIARY_CLOSE_AND_NEW_BUTTON_ID;
 
-use crate::presenter::{present_close_and_new_failure, present_close_and_new_precheck};
+use crate::presenter::{
+    present_close_and_new_failure, present_close_and_new_outcome, present_close_and_new_precheck,
+};
 
 use super::DiscordController;
 
@@ -65,16 +67,24 @@ impl DiscordController {
 
         // 失敗しても「作成しています...」のまま残らないよう、この場でレスポンスを差し替える
         // （応答済みのため、呼び出し元のエラー通知は届かない）
-        if let Err(error) = self.lifecycle.close_and_create_new(channel_id).await {
-            error!(error = ?error, channel_id, "Failed to close and create new diary thread");
+        let replacement = match self.lifecycle.close_and_create_new(channel_id).await {
+            Ok(outcome) => present_close_and_new_outcome(&outcome),
+            Err(error) => {
+                error!(error = ?error, channel_id, "Failed to close and create new diary thread");
 
-            component
-                .edit_response(
-                    &ctx.http,
-                    EditInteractionResponse::new()
-                        .content(present_close_and_new_failure(&error.to_string())),
-                )
-                .await?;
+                Some(present_close_and_new_failure(&error.to_string()))
+            }
+        };
+
+        if let Some(content) = replacement {
+            // 押されたスレッドがこの間にクローズされていると差し替えは拒否される。
+            // 応答済みで呼び出し元のエラー通知も届かないため、警告に留める
+            if let Err(error) = component
+                .edit_response(&ctx.http, EditInteractionResponse::new().content(content))
+                .await
+            {
+                warn!(error = %error, channel_id, "Failed to replace close-and-new response");
+            }
         }
 
         Ok(())
