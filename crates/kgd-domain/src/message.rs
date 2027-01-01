@@ -22,6 +22,13 @@ pub struct SyncMessage {
     pub attachments: Vec<SyncAttachment>,
 }
 
+impl SyncMessage {
+    /// 本文も添付も無く、同期する内容が無いメッセージかどうかを返す。
+    pub fn is_empty(&self) -> bool {
+        self.content.is_empty() && self.attachments.is_empty()
+    }
+}
+
 /// 同期対象メッセージの添付ファイルの最小表現。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SyncAttachment {
@@ -53,7 +60,7 @@ pub fn merge_forwarded_content(content: &str, snapshot_contents: &[String]) -> S
 
 /// Discord スレッドの状態。
 ///
-/// 自動クローズ判定などで使用する。
+/// 日報スレッドをクローズしてよいか、投稿してよいかの判定などで使用する。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ThreadState {
     /// 公開スレッドかどうか

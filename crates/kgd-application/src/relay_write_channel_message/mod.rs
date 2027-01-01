@@ -1,17 +1,15 @@
 //! 書き込み用チャンネルへの投稿を今日の日報スレッドへ転記するユースケース。
 
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use chrono::{DateTime, Utc};
-use tracing::{error, info, warn};
+use tracing::{error, info};
 
-use kgd_domain::{DiaryCalendar, RelayedMessage, SyncMessage, build_relay_content};
+use kgd_domain::{RelayedMessage, SyncMessage, build_relay_content};
 
 use super::{
-    SyncDiaryMessageUseCase,
-    diary_lookup::find_current_entry,
-    ports::{Clock, DiaryRepository, DiscordGateway},
+    ManageDiaryLifecycleUseCase, SyncDiaryMessageUseCase,
+    ports::{DiaryRepository, DiscordGateway},
 };
 
 mod edits;
@@ -22,16 +20,9 @@ pub use worker::{WriteChannelEvent, run_relay_worker};
 /// 転記ユースケースの設定。
 #[derive(Debug, Clone)]
 pub struct RelaySettings {
-    /// 日報の日付計算に使用するカレンダー
-    pub calendar: DiaryCalendar,
     /// 同期成功時にメッセージに付けるリアクション絵文字
     pub sync_reaction: String,
 }
-
-/// 転記先が無いことを知らせるメッセージ。
-///
-/// 転記されなかった投稿を後から拾う仕組みは無いため、投稿し直しが必要なことまで伝える。
-const NO_DIARY_NOTICE: &str = "今日の日報スレッドがまだ作成されていないため、この投稿は転記されません。日報作成ボタンで今日の日報を作成したうえで、投稿し直してください。";
 
 /// 書き込み用チャンネルへの投稿を今日の日報スレッドへ転記するユースケース。
 pub struct RelayWriteChannelMessageUseCase {
@@ -39,14 +30,12 @@ pub struct RelayWriteChannelMessageUseCase {
     repo: Arc<dyn DiaryRepository>,
     /// Discord ゲートウェイポート
     gateway: Arc<dyn DiscordGateway>,
-    /// 時刻ポート
-    clock: Arc<dyn Clock>,
+    /// 日報ライフサイクルユースケース。今日の日報が無いときの自動作成に使う
+    lifecycle: Arc<ManageDiaryLifecycleUseCase>,
     /// メッセージ同期ユースケース
     sync: Arc<SyncDiaryMessageUseCase>,
     /// 転記設定
     settings: RelaySettings,
-    /// 転記先が無いことを通知済みの日付。同じ日に何度も通知しないために保持する
-    notified_missing_date: Mutex<Option<DateTime<Utc>>>,
 }
 
 impl RelayWriteChannelMessageUseCase {
@@ -54,17 +43,16 @@ impl RelayWriteChannelMessageUseCase {
     pub fn new(
         repo: Arc<dyn DiaryRepository>,
         gateway: Arc<dyn DiscordGateway>,
-        clock: Arc<dyn Clock>,
+        lifecycle: Arc<ManageDiaryLifecycleUseCase>,
         sync: Arc<SyncDiaryMessageUseCase>,
         settings: RelaySettings,
     ) -> Self {
         Self {
             repo,
             gateway,
-            clock,
+            lifecycle,
             sync,
             settings,
-            notified_missing_date: Mutex::new(None),
         }
     }
 
@@ -74,23 +62,23 @@ impl RelayWriteChannelMessageUseCase {
     /// 同期に成功したらスレッドへ転記して対応を記録する。
     /// 同期がスキップされた場合（空メッセージなど）は転記も行わない。
     ///
-    /// 今日の日報が無い場合は、過去の日報に紛れ込むのを避けるため転記せず、
-    /// 書き込み用チャンネルへその旨を通知する。
+    /// 今日の日報が無い場合は、投稿をきっかけに自動で作成してから転記する。
+    /// 作成に失敗した場合は転記できなかったことを書き込み用チャンネルへ通知する。
     ///
     /// 早出しで次の日報日の日報を作ってある場合は、そちらを転記先にする。
     pub async fn relay(&self, message: &SyncMessage) -> Result<()> {
-        let now = self.clock.now();
-        let calendar = &self.settings.calendar;
-        // 早出しで次の日報日を始めていれば、深夜の投稿もそちらへ転記する
-        let Some(entry) = find_current_entry(self.repo.as_ref(), calendar, now).await? else {
-            let today = calendar.today(now);
-            warn!(
-                message_id = message.message_id,
-                date = %today,
-                "No diary entry for today to relay write channel message"
-            );
-            self.notify_missing_diary(message.channel_id, today).await;
+        // 転記するものが無い投稿（スタンプだけなど）をきっかけに日報を作らない
+        if message.is_empty() {
             return Ok(());
+        }
+
+        let entry = match self.lifecycle.ensure_current_entry().await {
+            Ok(entry) => entry,
+            Err(error) => {
+                self.notify_diary_unavailable(message.channel_id, &error.to_string())
+                    .await;
+                return Err(error).context("Failed to prepare diary entry for relay");
+            }
         };
 
         let result = self.sync.sync(&entry.page_id, message).await?;
@@ -153,28 +141,24 @@ impl RelayWriteChannelMessageUseCase {
         Ok(())
     }
 
-    /// 転記先が無いことを書き込み用チャンネルへ通知する。
+    /// 日報を用意できず転記できなかったことを書き込み用チャンネルへ通知する。
     ///
-    /// 投稿のたびに通知すると煩わしいため、同じ日付につき一度だけ送る。
-    /// 通知自体の失敗は転記処理の失敗としては扱わない。
-    async fn notify_missing_diary(&self, channel_id: u64, today: DateTime<Utc>) {
-        {
-            let notified = self.notified_missing_date.lock().expect("lock poisoned");
-            if *notified == Some(today) {
-                return;
-            }
-        }
-
-        match self.gateway.send_text(channel_id, NO_DIARY_NOTICE).await {
-            Ok(_) => {
-                let mut notified = self.notified_missing_date.lock().expect("lock poisoned");
-                *notified = Some(today);
-            }
-            Err(error) => {
-                error!(error = %error, channel_id, "Failed to notify missing diary entry");
-            }
+    /// 転記されなかった投稿を後から拾う仕組みは無いため、投稿ごとに必ず知らせる。
+    /// 通知自体の失敗はログに残すだけにする。
+    async fn notify_diary_unavailable(&self, channel_id: u64, reason: &str) {
+        let notice = diary_unavailable_notice(reason);
+        if let Err(error) = self.gateway.send_text(channel_id, &notice).await {
+            error!(error = %error, channel_id, "Failed to notify unavailable diary entry");
         }
     }
+}
+
+/// 日報を用意できず転記できなかったことを知らせるメッセージを組み立てる。
+fn diary_unavailable_notice(reason: &str) -> String {
+    format!(
+        "今日の日報を用意できなかったため、この投稿は転記されていません。時間をおいて投稿し直してください。\n原因: {}",
+        reason
+    )
 }
 
 #[cfg(test)]

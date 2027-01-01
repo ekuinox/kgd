@@ -1,16 +1,12 @@
-//! 日報の定期メンテナンス（自動クローズ・毎時同期・未同期メッセージ走査）のユースケース。
+//! 日報の定期メンテナンス（毎時同期・未同期メッセージ走査）のユースケース。
 
 use std::sync::Arc;
 
 use anyhow::Result;
-use chrono::NaiveDate;
 use tokio::sync::Mutex;
 use tracing::{error, info};
 
-use kgd_domain::{
-    DiaryHourlySyncSlot, HourlySyncDecision, SyncMessage, decide_hourly_sync,
-    should_attempt_auto_close,
-};
+use kgd_domain::{DiaryHourlySyncSlot, HourlySyncDecision, SyncMessage, decide_hourly_sync};
 
 use super::{
     SyncDiaryMessageUseCase,
@@ -37,8 +33,6 @@ pub struct RunDiaryMaintenanceUseCase {
     sync: Arc<SyncDiaryMessageUseCase>,
     /// メンテナンス設定
     settings: DiaryMaintenanceSettings,
-    /// 自動クローズ通知を送信済みの日付（タイムゾーン基準）
-    last_auto_close_notification_date: Mutex<Option<NaiveDate>>,
     /// 毎時同期を最後に試行した時間帯
     last_hourly_sync_slot: Mutex<Option<DiaryHourlySyncSlot>>,
 }
@@ -58,68 +52,8 @@ impl RunDiaryMaintenanceUseCase {
             clock,
             sync,
             settings,
-            last_auto_close_notification_date: Mutex::new(None),
             last_hourly_sync_slot: Mutex::new(None),
         }
-    }
-
-    /// 自動クローズのチェックを行い、必要ならボタン付きメッセージを送信する。
-    pub async fn check_auto_close(&self) -> Result<()> {
-        let calendar = &self.settings.calendar;
-        let now = self.clock.now();
-        let today = calendar.today(now);
-        let today_local = calendar.local_date(now);
-
-        // IO を呼ぶ前のゲート判定（機能無効・同じ日報日に通知済み）
-        {
-            let last_notified = *self.last_auto_close_notification_date.lock().await;
-            if !should_attempt_auto_close(
-                now,
-                calendar,
-                self.settings.auto_close_enabled,
-                last_notified,
-            ) {
-                return Ok(());
-            }
-        }
-
-        // 最新のエントリのみを取得
-        let Some(entry) = self.repo.get_latest_entry().await? else {
-            return Ok(());
-        };
-
-        // 最新エントリが今日以降なら通知は不要
-        if entry.date >= today {
-            return Ok(());
-        }
-
-        // スレッドがまだアクティブな場合のみスレッドへ送信する
-        let thread_active = self
-            .gateway
-            .thread_state(entry.thread_id)
-            .await?
-            .is_some_and(|state| !state.is_closed());
-        if thread_active {
-            self.gateway
-                .send_close_and_new_button(entry.thread_id)
-                .await?;
-            info!(thread_id = entry.thread_id, "Sent auto-close button");
-        }
-
-        // 書き込み用チャンネルにも送信する
-        // （スレッドがアーカイブ済みでも、書き込み用からは新しい日報を作成できるようにする）
-        let write_channel_id = self.settings.write_channel_id;
-        self.gateway
-            .send_write_channel_new_diary_button(write_channel_id)
-            .await?;
-        info!(
-            channel_id = write_channel_id,
-            "Sent new-diary button to write channel"
-        );
-
-        *self.last_auto_close_notification_date.lock().await = Some(today_local);
-
-        Ok(())
     }
 
     /// 毎時の境目で直近 3 日分の日報スレッドを再同期する。

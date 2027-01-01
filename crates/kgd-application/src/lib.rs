@@ -7,7 +7,6 @@ mod browse_location_history;
 mod build_location_report;
 mod check_server_status;
 mod daily_location_report;
-mod diary_lookup;
 mod manage_diary_lifecycle;
 pub mod ports;
 mod publish_diary_post;
@@ -39,6 +38,6 @@ pub use relay_write_channel_message::{
     RelaySettings, RelayWriteChannelMessageUseCase, WriteChannelEvent, run_relay_worker,
 };
 pub use run_diary_maintenance::{DiaryMaintenanceSettings, RunDiaryMaintenanceUseCase};
-pub use scheduler::{AutoCloseJob, HourlySyncJob, ScheduledJob};
+pub use scheduler::{HourlySyncJob, ScheduledJob};
 pub use sync_diary_message::SyncDiaryMessageUseCase;
 pub use wake_server::{WakeOutcome, WakeServerUseCase};

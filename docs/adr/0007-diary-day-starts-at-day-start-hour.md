@@ -6,6 +6,7 @@
 
 結果のうち「深夜にボタンを押しても新規作成されない」は
 [ADR-0008](0008-start-next-diary-day-before-day-start-hour.md) で改めた。
+自動クローズ通知は [ADR-0017](0017-create-diary-on-first-post.md) で廃止した。
 日付境界の定義そのものは有効である。
 
 ## 文脈

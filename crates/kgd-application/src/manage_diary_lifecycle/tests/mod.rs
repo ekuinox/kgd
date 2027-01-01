@@ -6,6 +6,7 @@ use crate::ports::{MockClock, MockDiaryRepository, MockDiscordGateway, MockNotio
 
 use super::*;
 
+mod auto_create;
 mod close;
 mod create;
 mod find;

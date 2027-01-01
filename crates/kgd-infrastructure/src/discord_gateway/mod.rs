@@ -170,17 +170,6 @@ impl DiscordGateway for SerenityGateway {
         Ok(())
     }
 
-    async fn send_write_channel_new_diary_button(&self, channel_id: u64) -> Result<()> {
-        let message = CreateMessage::new()
-            .content("日付が変わりました。前日の日報をクローズして新しい日報を作成しますか？")
-            .components(vec![create_close_and_new_action_row()]);
-        ChannelId::new(channel_id)
-            .send_message(&self.http, message)
-            .await
-            .context("Failed to send new-diary button message to write channel")?;
-        Ok(())
-    }
-
     async fn fetch_messages_before(
         &self,
         thread_id: u64,

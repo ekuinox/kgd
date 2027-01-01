@@ -7,10 +7,6 @@ use kgd_domain::DiaryCalendar;
 pub struct DiaryMaintenanceSettings {
     /// 日報の日付計算に使用するカレンダー
     pub calendar: DiaryCalendar,
-    /// 自動クローズ機能を有効にするか
-    pub auto_close_enabled: bool,
-    /// 日報の書き込み用チャンネル ID
-    pub write_channel_id: u64,
     /// 同期成功時にメッセージに付けるリアクション絵文字
     pub sync_reaction: String,
 }

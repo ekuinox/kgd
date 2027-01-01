@@ -30,9 +30,7 @@ pub use location::{
     fit_viewport, format_empty_location_report, format_location_report, group_by_calendar_day,
     haversine_m, simplify_segments, split_segments, sum_summaries, summarize, world_pixel,
 };
-pub use maintenance::{
-    DiaryHourlySyncSlot, HourlySyncDecision, decide_hourly_sync, should_attempt_auto_close,
-};
+pub use maintenance::{DiaryHourlySyncSlot, HourlySyncDecision, decide_hourly_sync};
 pub use message::{SyncAttachment, SyncMessage, ThreadState, merge_forwarded_content};
 pub use ogp::{OgpMetadata, parse_ogp_metadata};
 pub use owntracks::{OwnTracksMessage, parse_owntracks_message, sanitize_identifier};

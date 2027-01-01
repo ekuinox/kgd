@@ -55,9 +55,6 @@ pub trait DiscordGateway: Send + Sync {
     /// クローズ & 新規作成ボタン付きメッセージを送信する。
     async fn send_close_and_new_button(&self, thread_id: u64) -> Result<()>;
 
-    /// 書き込み用チャンネルへ新しい日報作成のボタン付きメッセージを送信する。
-    async fn send_write_channel_new_diary_button(&self, channel_id: u64) -> Result<()>;
-
     /// before より前のメッセージを limit 件取得する (新しい順)。
     ///
     /// `before` が `None` の場合は最新から取得する。

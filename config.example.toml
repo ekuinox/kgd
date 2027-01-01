@@ -81,13 +81,10 @@ write_channel_id = 123456789012345678
 # Supported types: link (inline link in text), bookmark, embed
 # default_convert_to = ["link"]
 
-# Auto-close feature for diary threads (default: disabled)
-# When enabled, the bot will send a button message to old diary threads
-# auto_close_enabled = false
-
 # Hour of the day (0-23) when a diary day starts (default: 8)
-# Posts made before this hour belong to the previous day's diary, and the
-# auto-close button is sent once the diary day changes at this hour.
+# Posts made before this hour belong to the previous day's diary. The first post
+# to the write channel after this hour creates the new diary automatically and
+# closes the previous thread. No diary is created on days without posts.
 # Pressing the close-and-new button before this hour starts the next diary day
 # ahead of time; posts after that are relayed to the new diary.
 # The old name auto_close_hour is still accepted.
