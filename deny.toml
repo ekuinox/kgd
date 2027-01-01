@@ -74,6 +74,60 @@ advisory 記載の通り CRL を使用しないアプリケーションは影響
 0.102.x 系に修正版がなく serenity が rustls 0.22.4 を固定しているため、serenity 側の上流更新を待つ。
 """
 
+# rustls の Tls12ClientSessionValue / Tls13ClientSessionValue の Debug 出力に秘密情報が含まれる不具合。
+# 依存経路は RUSTSEC-2026-0049 と同じ (serenity -> rustls 0.22.4)。rustls 0.23 系は修正版に更新済み。
+# 発火には独自の ClientSessionStore でこれらの値を Debug 出力する必要があり、本プロジェクトでは実装していない。
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0346"
+reason = """
+rustls のクライアントセッション値の Debug 出力に TLS の秘密情報が含まれる不具合。
+依存経路: rustls 0.22.4 -> tokio-tungstenite 0.21 -> serenity 0.12.5 -> kgd (Discord 接続の TLS クライアント)。
+独自の ClientSessionStore で値を Debug 出力する場合のみ影響し、本プロジェクトは実装していないため影響なし。
+0.22.x 系に修正版がなく serenity が rustls 0.22.4 を固定しているため、serenity 側の上流更新を待つ。
+"""
+
+# rustls が未認証の ServerHello から鍵交換グループを記憶し、以後の接続が古典的な鍵交換に落ちうる不具合。
+# 依存経路は RUSTSEC-2026-0049 と同じ。rustls 0.23 系は修正版に更新済み。
+# 失われるのは耐量子の秘匿性のみで、鍵の漏えいや認証の迂回は起きない。
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0349"
+reason = """
+rustls が未認証の ServerHello の鍵交換グループを記憶し、以後の接続が古典的な鍵交換に落ちうる不具合。
+依存経路: rustls 0.22.4 -> tokio-tungstenite 0.21 -> serenity 0.12.5 -> kgd (Discord 接続の TLS クライアント)。
+影響は耐量子の秘匿性の喪失に限られ、鍵の漏えいや認証の迂回は起きない。
+0.22.x 系に修正版がなく serenity が rustls 0.22.4 を固定しているため、serenity 側の上流更新を待つ。
+"""
+
+# rustls-webpki 0.102.x が、秘密鍵の知られた emSign の中間証明書を含む経路を受理しうる不具合。
+# 依存経路は RUSTSEC-2026-0049 と同じ。rustls-webpki 0.103 系は修正版に更新済み。
+# 発火には emSign のルートを信頼している必要がある。この経路が使う webpki-roots 0.26.11 は
+# 1.x のルートを再エクスポートするだけで、1.x は該当ルートを除いた版 (1.0.10 以上) に更新済み。
+# webpki-roots を 1.0.10 より前へ戻すとこの前提が崩れる (その場合は RUSTSEC-2026-0381 が検出する)。
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0382"
+reason = """
+rustls-webpki 0.102.x が、失効扱いの emSign の中間証明書を含む経路を受理しうる不具合。
+依存経路: rustls-webpki 0.102.8 -> rustls 0.22.4 -> tokio-tungstenite 0.21 -> serenity 0.12.5 -> kgd (Discord 接続の TLS クライアント)。
+信頼するルートが該当経路を許す場合のみ影響し、webpki-roots を該当ルートの無い 1.0.10 以上に更新したため到達しない。
+0.102.x 系に修正版がなく serenity が rustls 0.22.4 を固定しているため、serenity 側の上流更新を待つ。
+"""
+
+# chrono / chrono-tz / humantime はメンテナンス終了 (脆弱性ではなく未保守の通知)。修正版は存在しない。
+# 移行先は jiff だが、serenity 0.12.5、notion-client 1.1.1 が chrono に直接依存しており、
+# 自前のコードだけ移しても chrono は依存に残る。境界での型変換が増えるだけなので、
+# これらが chrono を離れてから移行する。
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono はメンテナンス終了 (未保守の通知のみで脆弱性ではない)。serenity と notion-client が依存しており自前のコードを jiff へ移しても外せないため、上流の移行を待つ"
+
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0555"
+reason = "chrono-tz はメンテナンス終了 (未保守の通知のみで脆弱性ではない)。chrono の型に対するタイムゾーン変換に使っており、chrono と合わせて移行する"
+
+[[advisories.ignore]]
+id = "RUSTSEC-2026-0542"
+reason = "humantime はメンテナンス終了 (未保守の通知のみで脆弱性ではない)。設定の時間の読み取りと表示にのみ使っており、chrono と合わせて移行する"
+
 # Licenses check - checks for allowed licenses
 # コピーレフト（伝搬性のある）ライセンスは許可しない
 # GPL, LGPL, AGPL, EUPL などは含まない
