@@ -12,7 +12,9 @@ env:
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # 26.04 の libaom は CMake 設定が静的リンク用の依存 (yuv, webm) まで要求し、
+    # libheif をビルドできないため 24.04 に固定する
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -28,7 +30,6 @@ jobs:
             libde265-dev \
             libx265-dev \
             libaom-dev \
-            aom-tools \
             libwebp-dev \
             zlib1g-dev \
             libjpeg-dev \
@@ -85,7 +86,9 @@ jobs:
           git diff --exit-code -- src/api/schema.gen.ts
 
   coverage:
-    runs-on: ubuntu-latest
+    # 26.04 の libaom は CMake 設定が静的リンク用の依存 (yuv, webm) まで要求し、
+    # libheif をビルドできないため 24.04 に固定する
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -101,7 +104,6 @@ jobs:
             libde265-dev \
             libx265-dev \
             libaom-dev \
-            aom-tools \
             libwebp-dev \
             zlib1g-dev \
             libjpeg-dev \
