@@ -114,7 +114,7 @@ sequenceDiagram
 同じくイベントが並行実行されるため、クローズ & 新規作成ボタンの二重押下や `/diary new` との
 同時実行で「存在確認 → 作成」が交錯しうる。`ManageDiaryLifecycleUseCase` は作成処理全体を
 プロセス内のロックで直列化し、ロックを取った直後に対象の日報日を再確認することで、
-同じ日報日のスレッドが二つ作られるのを防ぐ ([ADR-0015](adr/0015-serialize-diary-thread-creation.md))。
+同じ日報日のスレッドが二つ作られるのを防ぐ ([ADR-0016](adr/0016-serialize-diary-thread-creation.md))。
 
 ### 書き込み用チャンネルからの転記 (順序保証)
 
