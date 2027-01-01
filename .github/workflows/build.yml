@@ -28,6 +28,7 @@ jobs:
             libde265-dev \
             libx265-dev \
             libaom-dev \
+            aom-tools \
             libwebp-dev \
             zlib1g-dev \
             libjpeg-dev \
@@ -100,6 +101,7 @@ jobs:
             libde265-dev \
             libx265-dev \
             libaom-dev \
+            aom-tools \
             libwebp-dev \
             zlib1g-dev \
             libjpeg-dev \
