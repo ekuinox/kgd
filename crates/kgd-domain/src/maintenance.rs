@@ -1,11 +1,9 @@
-//! 日報の定期メンテナンス（自動クローズ・毎時同期）の判定ロジック。
+//! 日報の定期メンテナンス（毎時同期）の判定ロジック。
 //!
 //! IO を伴わない純粋関数として実装し、時刻や IO の結果は引数で受ける。
 
 use chrono::{DateTime, NaiveDate, Timelike as _, Utc};
 use chrono_tz::Tz;
-
-use crate::DiaryCalendar;
 
 /// 毎時同期の実行済み時間帯を表す。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,22 +48,6 @@ pub fn decide_hourly_sync(
         Some(slot) if slot == current_slot => HourlySyncDecision::Skip,
         Some(_) => HourlySyncDecision::Sync,
     }
-}
-
-/// 自動クローズ通知を送信する前段（IO を呼ぶ前）のゲート判定を行う純粋関数。
-///
-/// 機能無効・同じ日報日に通知済みのいずれかなら `false` を返す。
-/// 日報日の切り替わり時刻は [`DiaryCalendar`] が持つため、時刻の比較はここでは行わない。
-pub fn should_attempt_auto_close(
-    now: DateTime<Utc>,
-    calendar: &DiaryCalendar,
-    auto_close_enabled: bool,
-    last_notified: Option<NaiveDate>,
-) -> bool {
-    if !auto_close_enabled {
-        return false;
-    }
-    last_notified.is_none_or(|date| date != calendar.local_date(now))
 }
 
 #[cfg(test)]
@@ -126,70 +108,5 @@ mod tests {
             slot.date,
             chrono::NaiveDate::from_ymd_opt(2025, 1, 2).unwrap()
         );
-    }
-
-    /// 自動クローズ機能が無効な場合は、未通知でも false を返すことを確認する。
-    #[test]
-    fn should_attempt_auto_close_false_when_disabled() {
-        let calendar = DiaryCalendar::new(chrono_tz::UTC, 8);
-        assert!(!should_attempt_auto_close(
-            utc(2025, 1, 1, 10, 0),
-            &calendar,
-            false,
-            None,
-        ));
-    }
-
-    /// 同じ日報日に通知済みなら false を返し、重複通知を防ぐことを確認する。
-    #[test]
-    fn should_attempt_auto_close_false_when_already_notified_for_diary_day() {
-        let calendar = DiaryCalendar::new(chrono_tz::UTC, 8);
-        let now = utc(2025, 1, 1, 9, 0);
-        assert!(!should_attempt_auto_close(
-            now,
-            &calendar,
-            true,
-            Some(calendar.local_date(now)),
-        ));
-    }
-
-    /// 一度も通知していなければ true を返すことを確認する。
-    #[test]
-    fn should_attempt_auto_close_true_when_never_notified() {
-        let calendar = DiaryCalendar::new(chrono_tz::UTC, 8);
-        assert!(should_attempt_auto_close(
-            utc(2025, 1, 1, 9, 0),
-            &calendar,
-            true,
-            None,
-        ));
-    }
-
-    /// 前日の日報日に通知済みでも、day_start_hour を跨いでいなければ
-    /// まだ同じ日報日なので false を返すことを確認する。
-    #[test]
-    fn should_attempt_auto_close_false_before_day_start_hour() {
-        let calendar = DiaryCalendar::new(chrono_tz::UTC, 8);
-        let notified = calendar.local_date(utc(2025, 1, 1, 9, 0));
-        assert!(!should_attempt_auto_close(
-            utc(2025, 1, 2, 7, 59),
-            &calendar,
-            true,
-            Some(notified),
-        ));
-    }
-
-    /// day_start_hour を跨いで日報日が変わったら true を返し、
-    /// 新しい日報日の通知が送られることを確認する。
-    #[test]
-    fn should_attempt_auto_close_true_when_diary_day_changed() {
-        let calendar = DiaryCalendar::new(chrono_tz::UTC, 8);
-        let notified = calendar.local_date(utc(2025, 1, 1, 9, 0));
-        assert!(should_attempt_auto_close(
-            utc(2025, 1, 2, 8, 0),
-            &calendar,
-            true,
-            Some(notified),
-        ));
     }
 }

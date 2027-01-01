@@ -20,20 +20,6 @@ pub trait ScheduledJob: Send + Sync {
     async fn tick(&self) -> Result<()>;
 }
 
-/// 日報スレッドの自動クローズ確認を行うジョブ。
-pub struct AutoCloseJob(pub Arc<RunDiaryMaintenanceUseCase>);
-
-#[async_trait::async_trait]
-impl ScheduledJob for AutoCloseJob {
-    fn name(&self) -> &'static str {
-        "auto_close"
-    }
-
-    async fn tick(&self) -> Result<()> {
-        self.0.check_auto_close().await
-    }
-}
-
 /// 直近の日報スレッドの毎時同期を行うジョブ。
 pub struct HourlySyncJob(pub Arc<RunDiaryMaintenanceUseCase>);
 

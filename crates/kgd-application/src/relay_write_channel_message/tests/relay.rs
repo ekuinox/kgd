@@ -2,6 +2,9 @@
 
 use mockall::predicate::eq;
 
+use kgd_domain::DiaryCalendar;
+
+use crate::ports::MockNotionApi;
 use crate::test_support::{entry, text_sync_service, utc};
 
 use super::*;
@@ -73,7 +76,14 @@ async fn relay_posts_to_early_started_next_day() {
         .times(1)
         .returning(|_, _, _| Ok(()));
 
-    let relay = relay_use_case_at(now, calendar, repo, gateway, text_sync_service(1));
+    let relay = relay_use_case_at(
+        now,
+        calendar,
+        repo,
+        MockNotionApi::new(),
+        gateway,
+        text_sync_service(1),
+    );
     relay.relay(&message(10, "hello")).await.unwrap();
 }
 
@@ -113,81 +123,118 @@ async fn relay_posts_before_day_start_hour_to_the_same_diary_day() {
         .times(1)
         .returning(|_, _, _| Ok(()));
 
-    let relay = relay_use_case_at(now, calendar, repo, gateway, text_sync_service(1));
+    let relay = relay_use_case_at(
+        now,
+        calendar,
+        repo,
+        MockNotionApi::new(),
+        gateway,
+        text_sync_service(1),
+    );
     relay.relay(&message(10, "hello")).await.unwrap();
 }
 
-/// 今日の日報が存在しない場合、過去の日報へ転記せず、書き込み用チャンネルへ
-/// 案内メッセージだけを送ることを確認する。
+/// 今日の日報が無い場合、投稿をきっかけに日報を作成し、同じ投稿を新しいスレッドへ
+/// 転記することを確認する。
 #[tokio::test]
-async fn relay_notifies_instead_of_relaying_to_a_past_diary() {
+async fn relay_creates_missing_diary_and_relays_the_same_message() {
     let mut repo = MockDiaryRepository::new();
-    repo.expect_get_by_date().times(1).returning(|_| Ok(None));
-    repo.expect_get_latest_entry().times(0);
-    repo.expect_upsert_relayed_message().times(0);
+    repo.expect_get_by_date().times(2).returning(|_| Ok(None));
+    repo.expect_get_latest_entry()
+        .times(1)
+        .returning(|| Ok(None));
+    repo.expect_insert().times(1).returning(|_| Ok(()));
+    repo.expect_upsert_relayed_message()
+        .withf(|relayed| relayed.source_message_id == 10 && relayed.thread_id == 400)
+        .times(1)
+        .returning(|_| Ok(()));
+    let mut notion = MockNotionApi::new();
+    notion
+        .expect_find_diary_page_by_title()
+        .times(1)
+        .returning(|_| Ok(Some(("p".to_string(), "u".to_string()))));
     let mut gateway = MockDiscordGateway::new();
+    gateway
+        .expect_create_diary_forum_post()
+        .times(1)
+        .returning(|_, _, _| Ok(400));
+    gateway
+        .expect_has_close_and_new_button()
+        .times(1)
+        .returning(|_, _| Ok(true));
+    gateway
+        .expect_send_text()
+        .withf(|channel_id, content| *channel_id == 500 && content.contains("<#400>"))
+        .times(1)
+        .returning(|_, _| Ok(901));
+    gateway
+        .expect_send_text()
+        .withf(|channel_id, content| *channel_id == 400 && content.contains("hello"))
+        .times(1)
+        .returning(|_, _| Ok(900));
+    gateway
+        .expect_add_reaction()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
+
+    let relay = relay_use_case_at(
+        utc(2025, 1, 2, 9, 0),
+        DiaryCalendar::new(chrono_tz::UTC, 8),
+        repo,
+        notion,
+        gateway,
+        text_sync_service(1),
+    );
+    relay.relay(&message(10, "hello")).await.unwrap();
+}
+
+/// 日報の自動作成に失敗した場合、転記せずに、転記できなかったことと原因を投稿ごとに
+/// 書き込み用チャンネルへ知らせることを確認する。
+#[tokio::test]
+async fn relay_notifies_every_message_when_creation_failed() {
+    let mut repo = MockDiaryRepository::new();
+    repo.expect_get_by_date().returning(|_| Ok(None));
+    repo.expect_get_latest_entry().returning(|| Ok(None));
+    repo.expect_insert().times(0);
+    repo.expect_upsert_relayed_message().times(0);
+    let mut notion = MockNotionApi::new();
+    notion
+        .expect_find_diary_page_by_title()
+        .times(2)
+        .returning(|_| Err(anyhow::anyhow!("notion is down")));
+    let mut gateway = MockDiscordGateway::new();
+    gateway.expect_create_diary_forum_post().times(0);
     gateway
         .expect_send_text()
         .withf(|channel_id, content| {
             *channel_id == 500
-                && content.contains("日報作成ボタン")
+                && content.contains("転記されていません")
                 && content.contains("投稿し直して")
+                && content.contains("Notion ページの検索に失敗しました")
         })
-        .times(1)
-        .returning(|_, _| Ok(901));
-
-    let relay = relay_use_case(repo, gateway, text_sync_service(0));
-    relay.relay(&message(10, "hello")).await.unwrap();
-}
-
-/// 今日の日報が無い状態で複数回投稿されても、案内メッセージは同じ日に一度しか
-/// 送らない (times(1)) ことを確認する。
-#[tokio::test]
-async fn relay_notifies_missing_diary_only_once_per_day() {
-    let mut repo = MockDiaryRepository::new();
-    repo.expect_get_by_date().times(2).returning(|_| Ok(None));
-    let mut gateway = MockDiscordGateway::new();
-    gateway
-        .expect_send_text()
-        .times(1)
-        .returning(|_, _| Ok(901));
-
-    let relay = relay_use_case(repo, gateway, text_sync_service(0));
-    relay.relay(&message(10, "hello")).await.unwrap();
-    relay.relay(&message(11, "world")).await.unwrap();
-}
-
-/// 案内の送信に失敗した場合は通知済みとして記録せず、次の投稿で送り直すことを確認する。
-///
-/// 失敗したまま記録すると、その日はもう案内が届かなくなるため。
-#[tokio::test]
-async fn relay_retries_the_notice_when_sending_it_failed() {
-    let mut repo = MockDiaryRepository::new();
-    repo.expect_get_by_date().times(2).returning(|_| Ok(None));
-    let mut gateway = MockDiscordGateway::new();
-    gateway
-        .expect_send_text()
         .times(2)
-        .returning(|_, _| Err(anyhow::anyhow!("failed to send")));
+        .returning(|_, _| Ok(901));
 
-    let relay = relay_use_case(repo, gateway, text_sync_service(0));
-
-    // 案内の失敗は転記処理の失敗としては扱わない
-    relay.relay(&message(10, "hello")).await.unwrap();
-    relay.relay(&message(11, "world")).await.unwrap();
+    let relay = relay_use_case_at(
+        utc(2025, 1, 2, 9, 0),
+        DiaryCalendar::new(chrono_tz::UTC, 8),
+        repo,
+        notion,
+        gateway,
+        text_sync_service(0),
+    );
+    assert!(relay.relay(&message(10, "hello")).await.is_err());
+    assert!(relay.relay(&message(11, "world")).await.is_err());
 }
 
-/// 日報スレッドはあるが本文が空のメッセージを relay した場合、転記投稿(send_text)も
-/// マッピング記録(upsert_relayed_message)も行わない(times(0))ことを確認する。
+/// 本文も添付も無い投稿では、日報を探すことも作ることもせず、転記もしないことを確認する。
 #[tokio::test]
-async fn relay_skips_posting_for_empty_message() {
-    let today = utc(2025, 1, 2, 0, 0);
+async fn relay_ignores_empty_message_without_creating_diary() {
     let mut repo = MockDiaryRepository::new();
-    repo.expect_get_by_date()
-        .times(1)
-        .returning(move |_| Ok(Some(entry(100, today))));
+    repo.expect_get_by_date().times(0);
     repo.expect_upsert_relayed_message().times(0);
     let mut gateway = MockDiscordGateway::new();
+    gateway.expect_create_diary_forum_post().times(0);
     gateway.expect_send_text().times(0);
 
     let relay = relay_use_case(repo, gateway, text_sync_service(0));

@@ -45,7 +45,6 @@ fn parse_example_config() {
             timezone: chrono_tz::Asia::Tokyo,
             url_rules: vec![],
             default_convert_to: vec!["link".to_string()],
-            auto_close_enabled: false,
             day_start_hour: 8,
             ogp_enabled: true,
             ogp_timeout: Duration::from_secs(10),
@@ -94,6 +93,16 @@ fn day_start_hour_accepts_legacy_auto_close_hour_name() {
     let config: Config =
         toml::from_str(&minimal_config_toml("auto_close_hour = 7")).expect("should parse");
     assert_eq!(config.diary.day_start_hour, 7);
+}
+
+/// 廃止した auto_close_enabled が設定ファイルに残っていても読めることを確認する。
+///
+/// 設定ファイルを書き換えなくても起動できるようにするため。
+#[test]
+fn removed_auto_close_enabled_is_ignored() {
+    let config: Result<Config, _> =
+        toml::from_str(&minimal_config_toml("auto_close_enabled = true"));
+    assert!(config.is_ok());
 }
 
 /// day_start_hour が 0-23 の範囲内なら検証を通ることを確認する。

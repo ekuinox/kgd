@@ -8,7 +8,7 @@ use kgd_domain::DIARY_CLOSE_AND_NEW_BUTTON_ID;
 
 /// クローズ & 新規作成ボタンと一緒に送る案内メッセージ。
 pub(super) const CLOSE_AND_NEW_PROMPT: &str =
-    "日付が変わりました。このスレッドをクローズして新しい日報を作成しますか？";
+    "このスレッドをクローズして新しい日報を作成しますか？";
 
 /// クローズ & 新規作成ボタンの ActionRow を作成する。
 pub(super) fn create_close_and_new_action_row() -> CreateActionRow {

@@ -4,6 +4,9 @@
 
 受理 (2026-09-03, [ADR-0007](0007-diary-day-starts-at-day-start-hour.md) の結果を一部改める)
 
+結果に書いた自動クローズ通知は [ADR-0017](0017-create-diary-on-first-post.md) で廃止した。
+早出しがボタンだけで起きるという決定は有効である。
+
 ## 文脈
 
 [ADR-0007](0007-diary-day-starts-at-day-start-hour.md) で日報の一日の始まりを `day_start_hour`

@@ -205,12 +205,9 @@ pub struct DiaryConfig {
     /// どのルールにもマッチしなかった URL に適用するデフォルトの変換（デフォルト: ["link"]）
     #[serde(default = "default_convert_to")]
     pub default_convert_to: Vec<String>,
-    /// 自動クローズ機能を有効にするか（デフォルト: false）
-    #[serde(default)]
-    pub auto_close_enabled: bool,
     /// 日報の一日が始まる時（0-23）（デフォルト: 8）
     ///
-    /// 日付境界と自動クローズ通知の両方に使う。
+    /// この時刻を過ぎて最初に書き込み用チャンネルへ投稿すると、新しい日報が自動で作られる。
     /// この時刻より前にクローズ & 新規作成ボタンを押すと、次の日報日を早出しできる。
     /// 旧名 `auto_close_hour` で書かれた設定ファイルもそのまま読める。
     #[serde(default = "default_day_start_hour", alias = "auto_close_hour")]

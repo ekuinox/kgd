@@ -41,7 +41,7 @@ pub async fn run_relay_worker(
             }
         };
         if let Err(error) = result {
-            error!(error = %error, "Failed to process write channel event");
+            error!(error = ?error, "Failed to process write channel event");
         }
     }
 }

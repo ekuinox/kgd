@@ -15,7 +15,7 @@ use tokio::sync::mpsc;
 use tracing::{info, warn};
 
 use kgd_application::{
-    AutoCloseJob, BrowseLocationHistoryUseCase, BuildLocationReportUseCase, DailyLocationReportJob,
+    BrowseLocationHistoryUseCase, BuildLocationReportUseCase, DailyLocationReportJob,
     DiaryLifecycleSettings, DiaryMaintenanceSettings, HourlySyncJob, LocationHistorySettings,
     LocationReportSettings, ManageDiaryLifecycleUseCase, PublishDiaryPostUseCase,
     RecordLocationUseCase, RelaySettings, RelayWriteChannelMessageUseCase,
@@ -142,8 +142,6 @@ pub async fn run(config: Config, status_rx: mpsc::Receiver<Vec<ServerStatus>>) -
         sync_service.clone(),
         DiaryMaintenanceSettings {
             calendar,
-            auto_close_enabled: diary_config.auto_close_enabled,
-            write_channel_id: diary_config.write_channel_id,
             sync_reaction: diary_config.sync_reaction.clone(),
         },
     ));
@@ -151,7 +149,7 @@ pub async fn run(config: Config, status_rx: mpsc::Receiver<Vec<ServerStatus>>) -
         diary_store.clone(),
         notion_client,
         gateway.clone(),
-        clock.clone(),
+        clock,
         DiaryLifecycleSettings {
             calendar,
             forum_channel_id: diary_config.forum_channel_id,
@@ -161,10 +159,9 @@ pub async fn run(config: Config, status_rx: mpsc::Receiver<Vec<ServerStatus>>) -
     let relay = Arc::new(RelayWriteChannelMessageUseCase::new(
         diary_store.clone(),
         gateway,
-        clock,
+        lifecycle.clone(),
         sync_service.clone(),
         RelaySettings {
-            calendar,
             sync_reaction: diary_config.sync_reaction.clone(),
         },
     ));
@@ -220,7 +217,6 @@ pub async fn run(config: Config, status_rx: mpsc::Receiver<Vec<ServerStatus>>) -
     // 日報向けの定期ジョブをスケジューラに登録して起動
     let diary_interval = Duration::from_secs(60);
     let mut scheduler = Scheduler::new(diary_interval);
-    scheduler.register(Arc::new(AutoCloseJob(maintenance.clone())));
     scheduler.register(Arc::new(HourlySyncJob(maintenance)));
     if let Some(job) = location_report_job {
         scheduler.register(job);

@@ -37,7 +37,7 @@ graph TD
 
 | crate | 置くもの | 置かないもの |
 |---|---|---|
-| kgd-domain | エンティティ (DiaryEntry, SyncMessage など)、純粋関数 (URL 解析、OGP 解析、自動クローズ判定、転記本文の組み立て) | IO ライブラリへの依存すべて (serenity / sqlx / reqwest / tokio) |
+| kgd-domain | エンティティ (DiaryEntry, SyncMessage など)、純粋関数 (URL 解析、OGP 解析、毎時同期の判定、転記本文の組み立て) | IO ライブラリへの依存すべて (serenity / sqlx / reqwest / tokio) |
 | kgd-application | ユースケース (Interactor)、ポート (trait)、設定 DTO、ScheduledJob | ポートの実装、serenity / sqlx / reqwest への依存 |
 | kgd-infrastructure | ポートの実装 (アダプタ)、マイグレーション、Scheduler ランナー | ビジネスロジック・判断ロジック |
 | kgd-presentation | Discord イベントを受ける Controller (DiscordController)、OwnTracks の HTTP 受け口 (owntracks_router)、位置ログのビューア (viewer_router、埋め込んだ画面の配信)、結果を文言・embed・API の応答に変換する Presenter | ビジネスロジック (ユースケース呼び出しに徹する) |
@@ -76,9 +76,9 @@ graph TD
 | ユースケース | 役割 |
 |---|---|
 | SyncDiaryMessageUseCase | メッセージを Notion ページへ同期 (添付アップロード、URL 変換、OGP 取得) |
-| RelayWriteChannelMessageUseCase | 書き込み用チャンネルの投稿を今日の日報スレッドへ転記し、編集・削除に追従 |
-| ManageDiaryLifecycleUseCase | 日報スレッドの作成・再開・クローズ、クローズ & 新規作成、日報日からの日報の取得 |
-| RunDiaryMaintenanceUseCase | 自動クローズ確認、毎時の未同期メッセージ走査 |
+| RelayWriteChannelMessageUseCase | 書き込み用チャンネルの投稿を今日の日報スレッドへ転記し、編集・削除に追従 (今日の日報が無ければ作成を依頼する) |
+| ManageDiaryLifecycleUseCase | 日報スレッドの作成・再開・クローズ、クローズ & 新規作成、投稿をきっかけにした自動作成、日報日からの日報の取得 |
+| RunDiaryMaintenanceUseCase | 毎時の未同期メッセージ走査 |
 | WakeServerUseCase | Wake-on-LAN パケットの送信 |
 | CheckServerStatusUseCase | サーバー死活確認 |
 | RecordLocationUseCase | OwnTracks から受信したメッセージを解釈して保存する |
@@ -111,8 +111,8 @@ sequenceDiagram
 
 ### 日報スレッドの作成 (重複防止)
 
-同じくイベントが並行実行されるため、クローズ & 新規作成ボタンの二重押下や `/diary new` との
-同時実行で「存在確認 → 作成」が交錯しうる。`ManageDiaryLifecycleUseCase` は作成処理全体を
+同じくイベントが並行実行されるため、クローズ & 新規作成ボタンの二重押下や `/diary new`、
+投稿をきっかけにした自動作成との同時実行で「存在確認 → 作成」が交錯しうる。`ManageDiaryLifecycleUseCase` は作成処理全体を
 プロセス内のロックで直列化し、ロックを取った直後に対象の日報日を再確認することで、
 同じ日報日のスレッドが二つ作られるのを防ぐ ([ADR-0016](adr/0016-serialize-diary-thread-creation.md))。
 
@@ -121,6 +121,9 @@ sequenceDiagram
 Discord のイベントハンドラはイベントごとに並行実行されるため、転記処理はキューを介して
 単一ワーカーが直列に処理する。これによりスレッドへの転記順と Notion のブロック順が
 投稿順に揃う ([ADR-0005](adr/0005-serialize-write-channel-relay.md))。
+
+今日の日報が無ければ、最初の投稿をきっかけに作成してから転記する
+([ADR-0017](adr/0017-create-diary-on-first-post.md))。
 
 ```mermaid
 sequenceDiagram
@@ -135,6 +138,7 @@ sequenceDiagram
     Note over Q,W: 到着順に 1 件ずつ処理
     W->>Q: recv
     W->>RL: relay(message)
+    RL->>RL: 今日の日報を取得 (無ければ作成)
     RL->>RL: Notion 同期 → スレッドへ転記 → 対応記録
 ```
 
@@ -143,12 +147,12 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant SC as Scheduler<br>(infrastructure)
-    participant J as ScheduledJob<br>(AutoCloseJob / HourlySyncJob / DailyLocationReportJob)
+    participant J as ScheduledJob<br>(HourlySyncJob / DailyLocationReportJob)
     participant M as RunDiaryMaintenanceUseCase
 
     loop 60 秒ごと
         SC->>J: tick()
-        J->>M: check_auto_close / check_hourly_sync
+        J->>M: check_hourly_sync
         M->>M: 実行すべきかを判定 (domain 純粋関数 + Clock)
         Note over M: 時刻条件を満たすときだけ IO を実行
     end

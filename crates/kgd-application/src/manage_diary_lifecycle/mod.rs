@@ -3,15 +3,15 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use chrono::NaiveDate;
+use chrono::{DateTime, NaiveDate, Utc};
 use tokio::sync::Mutex;
 use tracing::{info, warn};
 
 use kgd_domain::DiaryEntry;
 
-use super::diary_lookup::find_current_entry;
 use super::ports::{Clock, DiaryRepository, DiscordGateway, NotionApi};
 
+mod auto_create;
 mod close;
 mod types;
 
@@ -38,7 +38,7 @@ pub struct ManageDiaryLifecycleUseCase {
     /// 日報スレッド作成の直列化用ロック
     ///
     /// serenity はイベントごとに独立したタスクで処理するため、ボタンの二重押下や
-    /// コマンドとの同時実行で「存在確認 → 作成」が交錯し、同じ日報日のスレッドが
+    /// コマンド、投稿をきっかけにした自動作成との同時実行で「存在確認 → 作成」が交錯し、同じ日報日のスレッドが
     /// 二つできることがある。作成処理全体をこのロックで直列化して防ぐ。
     creation_lock: Mutex<()>,
 }
@@ -66,13 +66,11 @@ impl ManageDiaryLifecycleUseCase {
     pub async fn create_or_reopen(&self) -> Result<DiaryCreateOutcome> {
         let _guard = self.creation_lock.lock().await;
 
-        let calendar = &self.settings.calendar;
         let now = self.clock.now();
-        let date = calendar.today(now);
 
         // 既に現在の日報が存在する場合は再開を試みる
         // （早出しで次の日報日を始めていれば、前日ではなくそちらを再開する）
-        if let Some(entry) = find_current_entry(self.repo.as_ref(), calendar, now).await? {
+        if let Some(entry) = self.find_current_entry(now).await? {
             let reopened = self.gateway.reopen_thread(entry.thread_id).await?;
 
             if let Err(error) = self.ensure_close_and_new_button(entry.thread_id).await {
@@ -101,34 +99,11 @@ impl ManageDiaryLifecycleUseCase {
             });
         }
 
-        // 日付を文字列に変換 (YYYY-MM-DD 形式、設定されたタイムゾーンで表示)
-        let date_str = calendar.format(date);
-
-        let (page_id, page_url, reused_page) = self.ensure_page(&date_str).await?;
-
-        // Discord フォーラムにスレッドを作成
-        let thread_id = self
-            .gateway
-            .create_diary_forum_post(self.settings.forum_channel_id, &date_str, &page_url)
-            .await
-            .context("フォーラムスレッドの作成に失敗しました")?;
-
-        self.ensure_close_and_new_button(thread_id).await?;
-
-        let entry = DiaryEntry {
-            thread_id,
-            page_id,
-            page_url: page_url.clone(),
-            date,
-            created_at: self.clock.now(),
-        };
-        self.repo.insert(&entry).await?;
-
-        info!(date = %date, thread_id, reused = reused_page, "Diary created");
+        let (entry, reused_page) = self.create_entry(self.settings.calendar.today(now)).await?;
 
         Ok(DiaryCreateOutcome::Created {
-            thread_id,
-            page_url,
+            thread_id: entry.thread_id,
+            page_url: entry.page_url,
             reused_page,
         })
     }
@@ -145,6 +120,61 @@ impl ManageDiaryLifecycleUseCase {
             }
         }
         Ok(None)
+    }
+
+    /// 現在の日報エントリを取得する。
+    ///
+    /// 早出し（一日の始まりより前に次の日報日を開始すること）で作った日報が既にあれば
+    /// そちらを返し、無ければ今の日報日のものを返す。どちらも無ければ `None` を返す。
+    async fn find_current_entry(&self, now: DateTime<Utc>) -> Result<Option<DiaryEntry>> {
+        let calendar = &self.settings.calendar;
+        if let Some(next_day) = calendar.early_next_day(now)
+            && let Some(entry) = self.repo.get_by_date(next_day).await?
+        {
+            return Ok(Some(entry));
+        }
+
+        self.repo.get_by_date(calendar.today(now)).await
+    }
+
+    /// 日報日を指定して Notion ページとスレッドを用意し、日報エントリとして登録する。
+    ///
+    /// 呼び出し側が `creation_lock` を取り、対象の日報日が未作成であることを確かめてから呼ぶこと。
+    ///
+    /// # Returns
+    /// (登録した日報エントリ, 既存の Notion ページを再利用したかどうか)
+    async fn create_entry(&self, date: DateTime<Utc>) -> Result<(DiaryEntry, bool)> {
+        let date_str = self.settings.calendar.format(date);
+        let (page_id, page_url, reused_page) = self.ensure_page(&date_str).await?;
+
+        let thread_id = self
+            .gateway
+            .create_diary_forum_post(self.settings.forum_channel_id, &date_str, &page_url)
+            .await
+            .context("フォーラムスレッドの作成に失敗しました")?;
+
+        let entry = DiaryEntry {
+            thread_id,
+            page_id,
+            page_url,
+            date,
+            created_at: self.clock.now(),
+        };
+        // 登録前に失敗すると、次の投稿や押下で同じ日報日のスレッドがもう一つできるため、
+        // スレッドを作ったらほかの処理より先に登録する
+        self.repo.insert(&entry).await?;
+
+        if let Err(error) = self.ensure_close_and_new_button(thread_id).await {
+            warn!(
+                error = %error,
+                thread_id,
+                "Failed to ensure close button on new diary thread"
+            );
+        }
+
+        info!(date = %date, thread_id, reused = reused_page, "Diary created");
+
+        Ok((entry, reused_page))
     }
 
     /// 既存の Notion ページを検索し、なければ新規作成する。
@@ -187,6 +217,11 @@ impl ManageDiaryLifecycleUseCase {
 
         Ok(())
     }
+}
+
+/// 新しい日報スレッドへ案内するメッセージを組み立てる。
+fn diary_created_notice(thread_id: u64) -> String {
+    format!("新しい日報スレッドを作成しました: <#{}>", thread_id)
 }
 
 #[cfg(test)]

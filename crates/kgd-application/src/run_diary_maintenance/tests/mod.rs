@@ -13,8 +13,6 @@ mod thread_scan;
 fn settings() -> DiaryMaintenanceSettings {
     DiaryMaintenanceSettings {
         calendar: DiaryCalendar::new(chrono_tz::UTC, 8),
-        auto_close_enabled: true,
-        write_channel_id: 500,
         sync_reaction: "✅".to_string(),
     }
 }
